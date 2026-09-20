@@ -8,3 +8,4 @@ if torch.cuda.is_available():
     print("CUDA version:", torch.version.cuda)
 else:
     print("GPU not available. Using CPU.")
+    
