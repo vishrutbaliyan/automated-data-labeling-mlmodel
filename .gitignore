@@ -29,3 +29,17 @@ outputs/
 # OS
 .DS_Store
 Thumbs.db
+
+data/datasets/
+
+# Python
+__pycache__/
+*.pyc
+venv/
+
+# Model weights
+*.pth
+*.pt
+*.ckpt
+*.h5
+*.safetensors

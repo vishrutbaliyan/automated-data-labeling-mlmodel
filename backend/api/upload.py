@@ -2,6 +2,7 @@
 import uuid
 from datetime import datetime
 from pathlib import Path
+from typing import List
 
 from fastapi import APIRouter, UploadFile, File, HTTPException
 
@@ -75,3 +76,4 @@ def get_uploaded_files():
         "total_size_bytes": sum(f["size_bytes"] for f in files),
         "files": files
     }
+
