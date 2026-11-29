@@ -270,12 +270,17 @@ def extract_embeddings(
 
 
 def predict_entities(file_path: str, max_pages: int = 5) -> dict:
+    from backend.active_learning.learner import LAYOUTLM_MEMORY_PATH, apply_layoutlm_feedback
+
     pages = extract_document_pages(file_path, max_pages=max_pages)
-    return {
+    result = {
         "model": LAYOUTLM_NER_ID,
         "total_pages": len(pages),
         "pages": [_predict_page_entities(page) for page in pages],
     }
+    if LAYOUTLM_MEMORY_PATH.is_file():
+        apply_layoutlm_feedback(result)
+    return result
 
 
 def answer_questions(
@@ -284,14 +289,19 @@ def answer_questions(
     max_pages: int = 5,
     top_k: int = 1,
 ) -> dict:
+    from backend.active_learning.learner import LAYOUTLM_MEMORY_PATH, apply_layoutlm_feedback
+
     if not questions:
         raise ValueError("At least one question is required for Document QA")
     pages = extract_document_pages(file_path, max_pages=max_pages)
-    return {
+    result = {
         "model": LAYOUTLM_QA_ID,
         "total_pages": len(pages),
         "qa_results": _answer_page_questions(pages, questions, top_k=top_k),
     }
+    if LAYOUTLM_MEMORY_PATH.is_file():
+        apply_layoutlm_feedback(result)
+    return result
 
 
 def analyze_document(
@@ -344,5 +354,10 @@ def analyze_document(
                 for page in pages
             ],
         }
+
+    from backend.active_learning.learner import LAYOUTLM_MEMORY_PATH, apply_layoutlm_feedback
+
+    if LAYOUTLM_MEMORY_PATH.is_file():
+        apply_layoutlm_feedback(response)
 
     return response

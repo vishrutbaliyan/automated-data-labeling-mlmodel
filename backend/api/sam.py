@@ -1,19 +1,21 @@
 import traceback
-from pathlib import Path
 from typing import Optional
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from backend.active_learning.pipeline import evaluate_and_route
+from backend.active_learning.scoring import score_sam_prediction
+from backend.active_learning.store import get_threshold
 from backend.models.sam_model import (
     segment_and_label,
     segment_auto,
     segment_with_prompts,
 )
+from backend.storage import ensure_local_file
 
 router = APIRouter(prefix="/sam", tags=["SAM"])
 
-UPLOAD_DIR = Path("data/uploads")
 IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png"}
 
 
@@ -42,6 +44,7 @@ class SamSegmentRequest(BaseModel):
     stability_score_thresh: float = 0.90
     points_per_crop: int = 16
     max_regions: int = 25
+    confidence_threshold: Optional[float] = None
 
     @field_validator("points")
     @classmethod
@@ -80,22 +83,23 @@ class SamLabelRequest(SamSegmentRequest):
     top_k_labels: int = 3
 
 
-def _resolve_uploaded_image(filename: str) -> Path:
-    image_path = UPLOAD_DIR / filename
-    if not image_path.is_file():
-        raise HTTPException(status_code=404, detail="File not found")
-    if image_path.suffix.lower() not in IMAGE_EXTENSIONS:
-        raise HTTPException(
-            status_code=415,
-            detail="SAM supports JPG and PNG images only",
-        )
-    return image_path
+def _resolve_uploaded_image(filename: str):
+    return ensure_local_file(
+        filename=filename,
+        allowed_extensions=IMAGE_EXTENSIONS,
+        unsupported_detail="SAM supports JPG and PNG images only",
+    )
 
 
 @router.post("/segment/{filename}")
 def sam_segment(filename: str, request: Optional[SamSegmentRequest] = None):
     image_path = _resolve_uploaded_image(filename)
     req = request or SamSegmentRequest()
+    threshold = (
+        req.confidence_threshold
+        if req.confidence_threshold is not None
+        else get_threshold()
+    )
 
     try:
         if req.points or req.boxes:
@@ -113,7 +117,23 @@ def sam_segment(filename: str, request: Optional[SamSegmentRequest] = None):
                 points_per_crop=req.points_per_crop,
                 max_regions=req.max_regions,
             )
-        return {"filename": filename, **result}
+
+        scoring = score_sam_prediction(result, threshold=threshold, labeled=False)
+        al_summary, labeled_storage = evaluate_and_route(
+            filename=filename,
+            local_path=image_path,
+            model_type="sam",
+            scoring=scoring,
+            prediction_payload=result,
+        )
+        return {
+            "filename": filename,
+            **result,
+            "active_learning": al_summary,
+            "labeled_storage": labeled_storage,
+        }
+    except HTTPException:
+        raise
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     except Exception as exc:
@@ -126,6 +146,12 @@ def sam_label_regions(filename: str, request: SamLabelRequest):
     image_path = _resolve_uploaded_image(filename)
     if not request.labels:
         raise HTTPException(status_code=400, detail="Labels are required")
+
+    threshold = (
+        request.confidence_threshold
+        if request.confidence_threshold is not None
+        else get_threshold()
+    )
 
     try:
         result = segment_and_label(
@@ -140,7 +166,32 @@ def sam_label_regions(filename: str, request: SamLabelRequest):
             max_regions=request.max_regions,
             top_k_labels=request.top_k_labels,
         )
-        return {"filename": filename, **result}
+        regions = result.get("regions", [])
+        dominant_label = None
+        if regions:
+            best_region = max(regions, key=lambda r: r.get("top_score", 0.0))
+            dominant_label = best_region.get("top_label")
+
+        scoring = score_sam_prediction(result, threshold=threshold, labeled=True)
+        al_summary, labeled_storage = evaluate_and_route(
+            filename=filename,
+            local_path=image_path,
+            model_type="sam_clip",
+            scoring=scoring,
+            prediction_payload=result,
+            predicted_label=dominant_label,
+            candidate_labels=request.labels,
+            primary_label_for_s3=dominant_label,
+        )
+        return {
+            "filename": filename,
+            "dominant_label": dominant_label,
+            **result,
+            "active_learning": al_summary,
+            "labeled_storage": labeled_storage,
+        }
+    except HTTPException:
+        raise
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     except Exception as exc:

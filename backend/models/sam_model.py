@@ -234,6 +234,11 @@ def segment_auto(
         "total_regions": len(regions),
         "regions": regions,
     }
+    if regions:
+        from backend.active_learning.learner import SAM_CALIBRATOR_PATH, calibrate_sam_regions
+
+        if SAM_CALIBRATOR_PATH.is_file():
+            calibrate_sam_regions(regions)
     if return_masks:
         result["_masks"] = selected_masks
     return result
@@ -326,6 +331,11 @@ def segment_with_prompts(
         "total_regions": len(regions),
         "regions": regions,
     }
+    if regions:
+        from backend.active_learning.learner import SAM_CALIBRATOR_PATH, calibrate_sam_regions
+
+        if SAM_CALIBRATOR_PATH.is_file():
+            calibrate_sam_regions(regions)
     if return_masks:
         result["_masks"] = selected_masks
     return result
